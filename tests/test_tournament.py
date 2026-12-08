@@ -1062,27 +1062,37 @@ def test_worker_grants_the_seat_and_plays_it_through_run_game(capsys):
     assert "seat-jwt" not in out
 
 
-def _finish_line(capsys, termination_reason="completed", returns=None, final_result=None):
+def _finish_line(
+    capsys, termination_reason="completed", returns=None, final_result=None, *,
+    game_type="pokemon_vgc_doubles_draft", seat_position=1,
+):
     def fake_run_game(game, context, contestant):
         return types.SimpleNamespace(termination_reason=termination_reason, returns=returns,
                                      final_result=final_result)
 
-    code = run_tournament_worker(TournamentWorkerInput("seat-1", "match-1", "werewolf", SPEC, EXEC),
-                                 official_factory=lambda: FakeWorkerOfficial(None), run_game_fn=fake_run_game)
+    grant = _grant(game_type=game_type, seat_position=seat_position, seat_count=7 if game_type == "werewolf" else 2)
+    code = run_tournament_worker(
+        TournamentWorkerInput("seat-1", "match-1", game_type, SPEC, EXEC),
+        official_factory=lambda: FakeWorkerOfficial(grant),
+        run_game_fn=fake_run_game,
+    )
     assert code == EXIT_SUCCESS
     (line,) = [line for line in capsys.readouterr().out.splitlines() if " finished" in line]
     return line.split("] ", 1)[1]
 
 
-def test_worker_says_won_or_lost_from_the_games_own_result_werewolf(capsys):
+@pytest.mark.parametrize("seat_position", [0, 1, 6])
+def test_worker_says_won_or_lost_from_the_games_own_result_werewolf(capsys, seat_position):
     # Werewolf's returns are keyed by player name, not by agent id, so the
     # finished line used to say nothing about the result.
     result = {"returns": {"Player 1": -1.0, "Player 2": 1.0}, "your_return": 1.0, "status": "completed",
               "result": {"winning_team": "wolves", "seats": {"synthetic-1": {"outcome": "win", "team": "wolves"}}}}
 
-    line = _finish_line(capsys, returns=result["returns"], final_result=result)
+    line = _finish_line(
+        capsys, returns=result["returns"], final_result=result, game_type="werewolf", seat_position=seat_position,
+    )
 
-    assert line == "finished: your agent (player 2) won (termination_reason=completed, score=1.0)"
+    assert line == f"finished: your agent (Player{seat_position}) won (termination_reason=completed, score=1.0)"
 
 
 def test_worker_says_lost_from_the_winner_pokemon_and_red_alert(capsys):

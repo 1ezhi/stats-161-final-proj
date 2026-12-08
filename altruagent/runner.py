@@ -857,6 +857,8 @@ def run_game(
         return read(game.get_state)
 
     state = read(game.get_state)
+    chat_rejected = False
+    terminate_on_chat_quota = getattr(choose_action, "terminate_on_chat_quota", False) is True
 
     while True:
         if state.is_terminal:
@@ -868,7 +870,7 @@ def run_game(
             continue
 
         if state.phase == _MESSAGING_PHASE:
-            decision = _validate_message_decision(
+            decision = TERMINATE_MESSAGING if chat_rejected else _validate_message_decision(
                 _invoke_message_decision(message_decision_fn, state, context)
             )
             try:
@@ -892,6 +894,15 @@ def run_game(
                         "messaging tools — a runner/adapter mismatch, not a "
                         "contestant bug."
                     ) from exc
+                if code == "MESSAGES_QUOTA_EXCEEDED" and terminate_on_chat_quota:
+                    retry.succeeded()
+                    chat_rejected = True
+                    if decision is TERMINATE_MESSAGING:
+                        state = wait(state, _last_message_seq(state))
+                    else:
+                        log(f"Match {context.session_id!r} reached its chat quota; ending discussion.")
+                        state = read(game.get_state)
+                    continue
                 if code in _MESSAGE_SCOPED_ERROR_CODES:
                     raise DecisionError(
                         f"choose_message produced an invalid messaging action "
@@ -919,6 +930,7 @@ def run_game(
                 state = wait(state, _last_message_seq(state, result))
             continue
 
+        chat_rejected = False
         if state.is_current_actor:
             realtime = _is_realtime(state)
             if realtime and not config_fetched:
@@ -932,6 +944,10 @@ def run_game(
                     LegalAction.from_dict(a) for a in legal.get("actions") or []
                 ]
                 state.state_version = int(legal.get("state_version", state.state_version))
+
+            if context.game_type == "werewolf" and not state.legal_actions:
+                state = wait(state, _last_message_seq(state))
+                continue
 
             decision = _validate_decision(
                 _invoke_decision(decision_fn, state, context), state.legal_actions

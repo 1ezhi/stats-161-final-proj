@@ -665,6 +665,33 @@ def test_openai_request_uses_strict_json_schema_bearer_key_and_base_url():
                                                              "schema": {"type": "object"}}
 
 
+def test_deepseek_uses_json_mode_and_keeps_the_existing_strategy_prompt(monkeypatch):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", FAKE_KEY)
+    monkeypatch.delenv("DEEPSEEK_MODEL", raising=False)
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://openai.example.test/v1")
+    messages = [{"role": "system", "content": "Follow the Werewolf strategy."}]
+    schema = {"type": "object", "properties": {"action_id": {"type": "string"}}}
+
+    def handler(request):
+        body = json.loads(request.content)
+        assert str(request.url) == "https://api.deepseek.com/chat/completions"
+        assert request.headers["authorization"] == f"Bearer {FAKE_KEY}"
+        assert body["model"] == "deepseek-flash"
+        assert body["response_format"] == {"type": "json_object"}
+        assert body["thinking"] == {"type": "disabled"}
+        assert body["messages"][0]["content"].startswith(messages[0]["content"])
+        assert json.dumps(schema) in body["messages"][0]["content"]
+        return httpx.Response(200, json={"choices": [{"message": {"content": '{"action_id":"a"}'}}]})
+
+    provider = provider_from_env()
+    assert isinstance(provider, providers.DeepSeekProvider)
+    assert str(provider._http.base_url) == "https://api.deepseek.com"
+    provider._http.close()
+    provider = providers.DeepSeekProvider(FAKE_KEY, provider.model, transport=httpx.MockTransport(handler))
+    assert provider.complete_structured(messages, "choose_action", schema) == {"action_id": "a"}
+    assert messages == [{"role": "system", "content": "Follow the Werewolf strategy."}]
+
+
 @pytest.mark.parametrize(
     "response",
     [

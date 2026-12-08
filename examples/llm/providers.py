@@ -17,6 +17,8 @@ import httpx
 
 DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
 DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
+DEFAULT_DEEPSEEK_MODEL = "deepseek-flash"
+DEEPSEEK_BASE_URL = "https://api.deepseek.com"
 REQUEST_TIMEOUT_SECONDS = 60.0
 
 
@@ -48,6 +50,8 @@ class OpenAIProvider:
     of the key, so only the HTTP status is reported).
     """
 
+    _service_name = "OpenAI"
+
     def __init__(
         self,
         api_key: str,
@@ -66,12 +70,10 @@ class OpenAIProvider:
         )
 
     def __repr__(self) -> str:
-        return f"OpenAIProvider(model={self.model!r})"
+        return f"{type(self).__name__}(model={self.model!r})"
 
-    def complete_structured(
-        self, messages: list[dict], schema_name: str, schema: dict, *, timeout: float | None = None
-    ) -> dict:
-        body = {
+    def _request_body(self, messages: list[dict], schema_name: str, schema: dict) -> dict:
+        return {
             "model": self.model,
             "messages": messages,
             "response_format": {
@@ -79,18 +81,23 @@ class OpenAIProvider:
                 "json_schema": {"name": schema_name, "strict": True, "schema": schema},
             },
         }
+
+    def complete_structured(
+        self, messages: list[dict], schema_name: str, schema: dict, *, timeout: float | None = None
+    ) -> dict:
+        body = self._request_body(messages, schema_name, schema)
         # Only a game with a clock passes a timeout; otherwise the client's own applies.
         extra = {"timeout": timeout} if timeout is not None else {}
         try:
             response = self._http.post("/chat/completions", json=body, **extra)
         except httpx.HTTPError as exc:
-            raise ProviderError(f"OpenAI request failed ({type(exc).__name__})") from None
+            raise ProviderError(f"{self._service_name} request failed ({type(exc).__name__})") from None
         if response.status_code != 200:
-            raise ProviderError(f"OpenAI request failed (HTTP {response.status_code})")
+            raise ProviderError(f"{self._service_name} request failed (HTTP {response.status_code})")
         try:
             message = response.json()["choices"][0]["message"]
         except (ValueError, KeyError, IndexError, TypeError):
-            raise ProviderError("OpenAI response had no message") from None
+            raise ProviderError(f"{self._service_name} response had no message") from None
         if message.get("refusal"):
             raise ProviderError("the model refused to answer")
         try:
@@ -102,11 +109,46 @@ class OpenAIProvider:
         return data
 
 
+class DeepSeekProvider(OpenAIProvider):
+    """DeepSeek Chat Completions in JSON object mode."""
+
+    _service_name = "DeepSeek"
+
+    def __init__(
+        self,
+        api_key: str,
+        model: str = DEFAULT_DEEPSEEK_MODEL,
+        *,
+        transport: httpx.BaseTransport | None = None,
+    ) -> None:
+        super().__init__(api_key, model, base_url=DEEPSEEK_BASE_URL, transport=transport)
+
+    def _request_body(self, messages: list[dict], schema_name: str, schema: dict) -> dict:
+        instructions = f"Return only a JSON object for {schema_name}. Follow this JSON schema:\n{json.dumps(schema)}"
+        if messages and messages[0]["role"] == "system":
+            system = {**messages[0], "content": f"{messages[0]['content']}\n\n{instructions}"}
+            messages = [system, *messages[1:]]
+        else:
+            messages = [{"role": "system", "content": instructions}, *messages]
+        return {
+            "model": self.model,
+            "messages": messages,
+            "response_format": {"type": "json_object"},
+            "thinking": {"type": "disabled"},
+        }
+
+
 def provider_from_env() -> LLMProvider:
-    """``OPENAI_API_KEY`` (required), ``OPENAI_MODEL``, ``OPENAI_BASE_URL``."""
+    """Use DeepSeek when its key is set. Otherwise use the OpenAI settings."""
+    deepseek_key = os.environ.get("DEEPSEEK_API_KEY")
+    if deepseek_key:
+        return DeepSeekProvider(
+            deepseek_key,
+            os.environ.get("DEEPSEEK_MODEL") or DEFAULT_DEEPSEEK_MODEL,
+        )
     api_key = os.environ.get("OPENAI_API_KEY")
     if not api_key:
-        raise RuntimeError("OPENAI_API_KEY is not set — add it to your environment or the starter's .env.")
+        raise RuntimeError("OPENAI_API_KEY is not set. Add DEEPSEEK_API_KEY or OPENAI_API_KEY to the starter's .env.")
     return OpenAIProvider(
         api_key,
         os.environ.get("OPENAI_MODEL") or DEFAULT_OPENAI_MODEL,

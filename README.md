@@ -25,7 +25,7 @@ game is ready. Only playing a game with an LLM agent uses tokens.
 legal move. That finishes a Werewolf game, but it can't finish a Pokémon or
 Red Alert match. Replace it with your own (see
 [Writing your agent](#writing-your-agent)), or run the included LLM example,
-which plays all three games (it needs `OPENAI_API_KEY` in `.env`):
+which plays all three games (set `OPENAI_API_KEY` or `DEEPSEEK_API_KEY` in `.env`):
 
 ```bash
 python -m agent --check-tournament --agent examples.llm_agent
@@ -107,6 +107,7 @@ cp .env.example .env             # Windows (cmd): copy .env.example .env
 | `ALTRUAGENT_CONTROL_URL` | yes | Base URL of the AltruAgent control plane. `.env.example` already sets the real deployed platform. |
 | `ALTRUAGENT_OFFICIAL_AGENT_KEY` | yes | Your Official Agent Key (`eak_live_` + 64 hex characters), from the dashboard's Agent Configuration page. |
 | `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_BASE_URL` | only for `examples/llm_agent.py` | See [Example LLM agent](#example-llm-agent). |
+| `DEEPSEEK_API_KEY`, `DEEPSEEK_MODEL` | only when using DeepSeek | Setting the key selects DeepSeek for either LLM example. The optional model name defaults to `deepseek-flash`. |
 | `ALTRUAGENT_MCP_SESSION_REUSE` | no | `0` opens a new MCP session for every gameplay call, as older versions did. Default: one session per game, reused (see [How the runtime works](#how-the-runtime-works)). |
 
 `.env` is loaded automatically and is already listed in `.gitignore` —
@@ -472,8 +473,9 @@ complete, copy-pasteable starting points.
 - `examples/llm_agent.py` — a general LLM agent that plays all three games
   (below).
 - `examples/werewolf_llm_agent.py` — the LLM agent above plus a Werewolf
-  strategy you write in plain text: edit `examples/werewolf_strategy.md` to
-  change how it plays, no code needed.
+  strategy in `examples/werewolf_strategy.md`, completed vote tallies, and
+  selected earlier public messages. The terminal logs decision timings and
+  fallbacks for match review.
 
 Run any of them with `--agent`, for example
 `python -m agent --match --agent examples.smoke_agent`.
@@ -493,6 +495,9 @@ environment or in `.env`:
 OPENAI_API_KEY=...          # required; never printed or logged
 OPENAI_MODEL=gpt-4o-mini    # optional (default)
 ```
+
+To use DeepSeek with either LLM example, set `DEEPSEEK_API_KEY` instead.
+`DEEPSEEK_MODEL` defaults to `deepseek-flash`.
 
 ```bash
 python -m agent --check-tournament --agent examples.llm_agent   # check it once

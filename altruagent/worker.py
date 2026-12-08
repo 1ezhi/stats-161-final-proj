@@ -213,10 +213,10 @@ def game_outcome(final_state, agent_id: str) -> str | None:
     return "won" if score > 0.5 else "lost" if score < 0.5 else "drew"
 
 
-def finished_line(final_state, agent_id: str, seat_position: int | None = None) -> str:
-    """The worker's last line for a game that ended: how this agent did, when
-    the server said, then the technical detail. For example
-    ``finished: your agent (player 2) won (termination_reason=completed, score=1.0)``."""
+def finished_line(
+    final_state, agent_id: str, seat_position: int | None = None, *, game_type: str | None = None
+) -> str:
+    """Format the result using the same seat labels as Werewolf actions."""
     score = _score(final_state, agent_id)
     detail = f"termination_reason={getattr(final_state, 'termination_reason', None)}" + (
         f", score={score}" if score is not None else "")
@@ -225,7 +225,10 @@ def finished_line(final_state, agent_id: str, seat_position: int | None = None) 
         return f"finished ({detail})"
     if outcome == "no result":
         return f"finished with no result ({detail})"
-    player = f" (player {seat_position + 1})" if isinstance(seat_position, int) else ""
+    player = ""
+    if isinstance(seat_position, int):
+        name = f"Player{seat_position}" if game_type == "werewolf" else f"player {seat_position + 1}"
+        player = f" ({name})"
     return f"finished: your agent{player} {outcome} ({detail})"
 
 
@@ -371,7 +374,8 @@ def run_tournament_worker(
             seat_position=grant.seat_position,
         )
         final_state = run_game_fn(game, context, contestant)
-        print_line(f"{label} {finished_line(final_state, grant.agent_id, grant.seat_position)}")
+        summary = finished_line(final_state, grant.agent_id, grant.seat_position, game_type=grant.game_type)
+        print_line(f"{label} {summary}")
         return EXIT_SUCCESS
     except KeyboardInterrupt:
         print_line(f"{label} interrupted, stopping")

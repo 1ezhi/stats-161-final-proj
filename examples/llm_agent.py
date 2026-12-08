@@ -219,12 +219,13 @@ class LLMAgent:
         # state_version only advances on moves, so it identifies one discussion round.
         if state.state_version != self._round:
             self._round, self._round_requests, self._round_ended = state.state_version, 0, False
-        if self._round_ended or self._round_requests >= MESSAGE_REQUESTS_PER_ROUND:
+        request_limit = self._discussion_limit(state, context)
+        if self._round_ended or self._round_requests >= request_limit:
             self._round_ended = True
             return TERMINATE_MESSAGING
         self._round_requests += 1
 
-        choice = _message_choice(state, requests_left=MESSAGE_REQUESTS_PER_ROUND - self._round_requests)
+        choice = _message_choice(state, requests_left=request_limit - self._round_requests)
         value, _ = self._ask(choice, state, context, counter="message_calls")
         if value is None:
             self._log("[llm] message: FALLBACK to ending the discussion round (no valid model answer in time)")
@@ -236,6 +237,15 @@ class LLMAgent:
             to = f"Player{value.recipients[0]}" if value.recipients else "everyone"
             self._log(f"[llm] message to {to}: {value.content}")
         return value
+
+    def _discussion_limit(self, state: GameState, context: DecisionContext) -> int:
+        return MESSAGE_REQUESTS_PER_ROUND
+
+    def _decision_context(self, state: GameState, context: DecisionContext) -> dict:
+        return {}
+
+    def _model_budget(self, state: GameState, context: DecisionContext) -> tuple[float | None, float]:
+        return _time_budget(state, context), POKEMON_REQUEST_SECONDS
 
     # -- shared ---------------------------------------------------------------------
 
@@ -253,13 +263,14 @@ class LLMAgent:
                         **choice.prompt,
                         "recent_messages": self._transcript[-TRANSCRIPT_LIMIT:],
                         "state": _state_json(state),
+                        **self._decision_context(state, context),
                     },
                     ensure_ascii=False,
                     default=str,
                 ),
             },
         ]
-        budget = _time_budget(state, context)
+        budget, request_cap = self._model_budget(state, context)
         deadline = None if budget is None else self._clock() + budget
         for attempt in range(1, MAX_ATTEMPTS + 1):
             limit: dict = {}
@@ -269,7 +280,7 @@ class LLMAgent:
                     self._log(f"[llm] {choice.kind}: out of time for another model call")
                     break
                 if self._provider_takes_timeout:
-                    limit["timeout"] = min(POKEMON_REQUEST_SECONDS, left)
+                    limit["timeout"] = min(request_cap, left)
             setattr(self, counter, getattr(self, counter) + 1)
             try:
                 answer = self._provider.complete_structured(messages, choice.kind, choice.schema, **limit)
@@ -345,7 +356,9 @@ def _discrete_choice(legal_actions: list[LegalAction]) -> Choice:
     )
 
 
-def _message_choice(state: GameState, *, requests_left: int) -> Choice:
+def _message_choice(
+    state: GameState, *, requests_left: int, fit_message: Callable[[str], str] | None = None,
+) -> Choice:
     players = [p for p in state.raw.get("players") or [] if isinstance(p, dict) and isinstance(p.get("position"), int)]
     me = state.raw.get("your_position")
     recipients = sorted({p["position"] for p in players} - {me})
@@ -355,7 +368,11 @@ def _message_choice(state: GameState, *, requests_left: int) -> Choice:
             return TERMINATE_MESSAGING
         if answer.get("decision") != "send":
             raise InvalidChoice(f"decision must be 'send' or 'end', got {answer.get('decision')!r}")
-        text = " ".join(str(answer.get("message") or "").split()[:MESSAGE_WORD_LIMIT])[:MESSAGE_CHAR_LIMIT]
+        words = str(answer.get("message") or "").split()
+        text = (
+            fit_message(" ".join(words)) if fit_message is not None
+            else " ".join(words[:MESSAGE_WORD_LIMIT])[:MESSAGE_CHAR_LIMIT]
+        )
         if not text:
             raise InvalidChoice("a 'send' decision needs a non-empty message")
         recipient = answer.get("recipient")
